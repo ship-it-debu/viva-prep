@@ -1,0 +1,16 @@
+{
+  "name": "Viva Prep — ISC Class 12 Viva Examiner",
+  "short_name": "Viva Prep",
+  "description": "ISC Class 12 spoken project viva examiner powered by Gemini.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f7f6f2",
+  "theme_color": "#16181d",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
