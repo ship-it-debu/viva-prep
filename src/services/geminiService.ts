@@ -12,76 +12,76 @@ import {
 import { buildProjectTextBundle, collectProjectImages } from '../utils/fileParser';
 
 const SCAN_MODELS = [
-  'gemini-3.8-flash',
+  'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-3-flash-preview',
-  'gemini-2.5-flash',
+  'gemini-flash-latest',
 ];
 
 const FAST_VIVA_MODELS = [
   'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
+  'gemini-flash-lite-latest',
+  'gemini-3.5-flash',
   'gemini-3-flash-preview',
-  'gemini-2.5-flash',
 ];
+
+const REQUEST_TIMEOUT_MS = 9000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function isRetryableOrFallbackError(msg: string): boolean {
-  return /404|NOT_FOUND|no longer available|not found|503|UNAVAILABLE|high demand|overloaded|429|RESOURCE_EXHAUSTED|try again/i.test(
+  return /404|NOT_FOUND|no longer available|not found|503|UNAVAILABLE|high demand|overloaded|429|RESOURCE_EXHAUSTED|try again|TIMEOUT|400|INVALID_ARGUMENT/i.test(
     msg
   );
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('TIMEOUT: Model took too long to respond.')),
+          ms
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function generateWithFallback(
   ai: GoogleGenAI,
   request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
-  candidates: string[] = FAST_VIVA_MODELS
+  candidates: string[] = FAST_VIVA_MODELS,
+  timeoutMs: number = REQUEST_TIMEOUT_MS
 ) {
   let lastError: unknown;
-  const maxPasses = 2;
 
-  for (let pass = 0; pass < maxPasses; pass++) {
-    for (const model of candidates) {
-      const configWithNoThinking = {
-        ...(request.config || {}),
-        thinkingConfig: { thinkingBudget: 0 },
-      };
-      try {
-        return await ai.models.generateContent({
+  for (const model of candidates) {
+    try {
+      return await withTimeout(
+        ai.models.generateContent({
           ...request,
           model,
-          config: configWithNoThinking,
-        });
-      } catch (err) {
-        lastError = err;
-        const msg = err instanceof Error ? err.message : String(err);
-
-        // If this model rejects thinkingConfig, retry immediately without thinkingConfig
-        if (/thinkingConfig|thinking_budget|thinking/i.test(msg)) {
-          try {
-            return await ai.models.generateContent({
-              ...request,
-              model,
-            });
-          } catch (innerErr) {
-            lastError = innerErr;
-            const innerMsg =
-              innerErr instanceof Error ? innerErr.message : String(innerErr);
-            if (!isRetryableOrFallbackError(innerMsg)) {
-              throw innerErr;
-            }
-          }
-        } else if (!isRetryableOrFallbackError(msg)) {
-          throw err;
-        }
-
-        if (/503|UNAVAILABLE|high demand|429/i.test(msg)) {
-          await sleep(pass === 0 ? 150 : 450);
-        }
+        }),
+        timeoutMs
+      );
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      // Do not retry auth / invalid key errors
+      if (/API_KEY_INVALID|API key not valid|401|403|PERMISSION_DENIED/i.test(msg)) {
+        throw err;
       }
+      if (!isRetryableOrFallbackError(msg)) {
+        throw err;
+      }
+      await sleep(100);
     }
   }
   throw lastError;
@@ -139,7 +139,7 @@ function buildCompactVivaParts(
   files: UploadedProjectFile[],
   typedNotes: string
 ): Part[] {
-  const textBundle = buildProjectTextBundle(files, typedNotes).slice(0, 14000);
+  const textBundle = buildProjectTextBundle(files, typedNotes).slice(0, 8000);
   return [
     {
       text: `PROJECT TEXT EXCERPT (for grounding details):\n${textBundle || '[No text extracted]'}`,
@@ -240,7 +240,7 @@ ${serializeSyllabusCatalog()}`;
         ],
       },
     },
-  }, SCAN_MODELS);
+  }, SCAN_MODELS, 20000);
 
   const parsed = JSON.parse(response.text || '{}') as ProjectAnalysis;
   return parsed;
