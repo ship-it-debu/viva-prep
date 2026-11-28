@@ -528,7 +528,7 @@ export function App() {
               id="gemini-key-input"
               type="password"
               className="input"
-              placeholder="AIza..."
+              placeholder="AIza... or AQ...."
               value={apiKeyDraft}
               onChange={(e) => setApiKeyDraft(e.target.value)}
               autoFocus

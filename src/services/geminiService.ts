@@ -11,7 +11,30 @@ import {
 } from '../types/viva';
 import { buildProjectTextBundle, collectProjectImages } from '../utils/fileParser';
 
-const MODEL_FAST = 'gemini-2.5-flash';
+const MODEL_CANDIDATES = ['gemini-3.8-flash', 'gemini-2.5-flash'];
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>
+) {
+  let lastError: unknown;
+  for (const model of MODEL_CANDIDATES) {
+    try {
+      return await ai.models.generateContent({
+        ...request,
+        model,
+      });
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      // Only fall back to next model if this model is unavailable / 404
+      if (!/404|NOT_FOUND|no longer available|not found/i.test(msg)) {
+        throw err;
+      }
+    }
+  }
+  throw lastError;
+}
 
 function getClient(apiKey: string): GoogleGenAI {
   const clean = apiKey.trim();
@@ -82,8 +105,7 @@ CRITICAL HONESTY RULES:
 ISC CLASS 12 SYLLABUS CATALOG:
 ${serializeSyllabusCatalog()}`;
 
-  const response = await ai.models.generateContent({
-    model: MODEL_FAST,
+  const response = await generateWithFallback(ai, {
     contents: [
       {
         role: 'user',
@@ -233,7 +255,7 @@ SCOPE GUARDRAIL: ${subjectProfile.iscScopeGuardrail}
 ISC FORMAT: ${subjectProfile.projectFormatNote}
 
 STRICT EXAMINER RULES:
-1. Ask ONE single question at a time. Never ask two unrelated questions or dump a list. Keep the question crisp, natural, and spoken (1–3 sentences max).
+1. Ask ONE single question at a time. Never ask two unrelated questions or dump a list. Keep the question crisp, natural, and spoken (1–3 sentences max). Do NOT use markdown formatting like *asterisks* or **bold** in the spoken question.
 2. ZERO generic quiz questions. Every question MUST be directly traceable to a specific detail in the student's uploaded project (quote/name the exact file, circuit, table, formula, variable, company, method, or code block) OR the ISC syllabus theory directly underpinning it.
 3. NEVER invent project details. If something in the project is missing or unclear, ask the student directly about that gap (e.g., "Your report states the result is X, but I don't see the sample size or calculation steps — how did you arrive at that?").
 4. NEVER repeat a question or angle already covered in the conversation history.
@@ -265,8 +287,7 @@ ${formatTurnsHistory(turns)}
 
 Generate the single next spoken viva question now.`;
 
-  const response = await ai.models.generateContent({
-    model: MODEL_FAST,
+  const response = await generateWithFallback(ai, {
     contents: [
       {
         role: 'user',
@@ -371,8 +392,7 @@ Grade this answer strictly out of 5 and provide:
 - needsFollowUp: Boolean — true if the answer was vague/thin/incomplete enough that a real examiner would press with a follow-up probe right now.
 - followUpFocus: Short note on what to press if needsFollowUp is true.`;
 
-  const response = await ai.models.generateContent({
-    model: MODEL_FAST,
+  const response = await generateWithFallback(ai, {
     contents: [
       {
         role: 'user',
@@ -426,8 +446,7 @@ export async function revealDontKnowAnswer(
   const ai = getClient(apiKey);
   const projectParts = buildMultimodalProjectParts(files, typedNotes);
 
-  const response = await ai.models.generateContent({
-    model: MODEL_FAST,
+  const response = await generateWithFallback(ai, {
     contents: [
       {
         role: 'user',
@@ -516,8 +535,7 @@ Produce a comprehensive, honest end-of-session report:
 4. likelyRealQuestions: Exactly 5 high-probability questions the real CISCE external examiner is most likely to ask about THIS specific project, with whyAsked and a crisp 30–45s spoken modelAnswer for each.
 5. worstSpeakingHabits: Exactly 3 concrete speaking/delivery habits observed across their transcripts (or constructive communication upgrades if transcripts were brief/skipped).`;
 
-  const response = await ai.models.generateContent({
-    model: MODEL_FAST,
+  const response = await generateWithFallback(ai, {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     config: {
       temperature: 0.25,

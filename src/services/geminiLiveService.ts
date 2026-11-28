@@ -3,6 +3,7 @@ import { ISC_SYLLABUS } from '../data/iscSyllabus';
 import { ProjectAnalysis } from '../types/viva';
 
 const LIVE_MODELS = [
+  'gemini-3.8-live',
   'gemini-2.5-flash-native-audio-preview-12-2025',
   'gemini-live-2.5-flash-native-audio',
 ];
