@@ -36,6 +36,20 @@ const STEP_LABELS: Array<{ key: AppStep; label: string; num: number }> = [
   { key: 'report', label: 'Report', num: 4 },
 ];
 
+function formatGeminiError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err || fallback);
+  if (/503|UNAVAILABLE|high demand|overloaded/i.test(raw)) {
+    return 'Gemini is experiencing temporary high demand (503) across models. Please tap again in a few seconds.';
+  }
+  if (/429|RESOURCE_EXHAUSTED|quota/i.test(raw)) {
+    return 'API rate limit reached (429). Wait a few seconds and try again, or switch your Gemini key.';
+  }
+  if (/API_KEY_INVALID|API key not valid|401|403|PERMISSION_DENIED/i.test(raw)) {
+    return 'Your Gemini API key was rejected or expired. Tap "API Key Set" at the top to check/update it.';
+  }
+  return raw || fallback;
+}
+
 export function App() {
   const [session, setSession] = useState<VivaSessionState>(() =>
     loadSessionState()
@@ -100,9 +114,7 @@ export function App() {
         report: null,
       }));
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Failed to scan project.'
-      );
+      setErrorMessage(formatGeminiError(err, 'Failed to scan project.'));
     } finally {
       setIsBusy(false);
       setBusyLabel('');
@@ -147,9 +159,7 @@ export function App() {
         report: null,
       }));
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Could not start viva.'
-      );
+      setErrorMessage(formatGeminiError(err, 'Could not start viva.'));
     } finally {
       setIsBusy(false);
       setBusyLabel('');
@@ -191,9 +201,7 @@ export function App() {
         turns: [...prev.turns.slice(0, -1), updatedTurn],
       }));
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Failed to grade your answer.'
-      );
+      setErrorMessage(formatGeminiError(err, 'Failed to grade your answer.'));
     } finally {
       setIsBusy(false);
       setBusyLabel('');
@@ -226,9 +234,7 @@ export function App() {
         turns: [...prev.turns.slice(0, -1), updatedTurn],
       }));
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Could not fetch model answer.'
-      );
+      setErrorMessage(formatGeminiError(err, 'Could not fetch model answer.'));
     } finally {
       setIsBusy(false);
       setBusyLabel('');
@@ -290,7 +296,7 @@ export function App() {
       }));
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Could not generate next question.'
+        formatGeminiError(err, 'Could not generate next question.')
       );
     } finally {
       setIsBusy(false);
@@ -323,7 +329,7 @@ export function App() {
       }));
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Failed to generate final report.'
+        formatGeminiError(err, 'Failed to generate final report.')
       );
     } finally {
       setIsBusy(false);

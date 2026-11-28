@@ -11,25 +11,47 @@ import {
 } from '../types/viva';
 import { buildProjectTextBundle, collectProjectImages } from '../utils/fileParser';
 
-const MODEL_CANDIDATES = ['gemini-3.8-flash', 'gemini-2.5-flash'];
+const MODEL_CANDIDATES = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash',
+];
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableOrFallbackError(msg: string): boolean {
+  return /404|NOT_FOUND|no longer available|not found|503|UNAVAILABLE|high demand|overloaded|429|RESOURCE_EXHAUSTED|try again/i.test(
+    msg
+  );
+}
 
 async function generateWithFallback(
   ai: GoogleGenAI,
   request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>
 ) {
   let lastError: unknown;
-  for (const model of MODEL_CANDIDATES) {
-    try {
-      return await ai.models.generateContent({
-        ...request,
-        model,
-      });
-    } catch (err) {
-      lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      // Only fall back to next model if this model is unavailable / 404
-      if (!/404|NOT_FOUND|no longer available|not found/i.test(msg)) {
-        throw err;
+  const maxPasses = 2;
+
+  for (let pass = 0; pass < maxPasses; pass++) {
+    for (const model of MODEL_CANDIDATES) {
+      try {
+        return await ai.models.generateContent({
+          ...request,
+          model,
+        });
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!isRetryableOrFallbackError(msg)) {
+          throw err;
+        }
+        // Brief pause before falling back to next model on transient 503/429
+        if (/503|UNAVAILABLE|high demand|429/i.test(msg)) {
+          await sleep(pass === 0 ? 700 : 1500);
+        }
       }
     }
   }
