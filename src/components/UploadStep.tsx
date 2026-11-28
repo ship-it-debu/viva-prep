@@ -17,7 +17,9 @@ interface UploadStepProps {
   isScanning: boolean;
   errorMessage: string | null;
   hasApiKey: boolean;
-  onAddFiles: (newFiles: UploadedProjectFile[]) => void;
+  hasPreviousProject: boolean;
+  onAddFiles: (newFiles: UploadedProjectFile[], replace?: boolean) => void;
+  onClearAllFiles: () => void;
   onRemoveFile: (id: string) => void;
   onTypedNotesChange: (text: string) => void;
   onScanProject: () => void;
@@ -42,7 +44,9 @@ export const UploadStep: React.FC<UploadStepProps> = ({
   isScanning,
   errorMessage,
   hasApiKey,
+  hasPreviousProject,
   onAddFiles,
+  onClearAllFiles,
   onRemoveFile,
   onTypedNotesChange,
   onScanProject,
@@ -51,6 +55,7 @@ export const UploadStep: React.FC<UploadStepProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [parsingCount, setParsingCount] = useState(0);
+  const [replaceMode, setReplaceMode] = useState(true);
 
   const handleSelectedFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -58,7 +63,8 @@ export const UploadStep: React.FC<UploadStepProps> = ({
     setParsingCount(rawArray.length);
     try {
       const parsed = await Promise.all(rawArray.map((f) => parseProjectFile(f)));
-      onAddFiles(parsed);
+      const shouldReplace = replaceMode || hasPreviousProject || files.length === 0;
+      onAddFiles(parsed, shouldReplace);
     } finally {
       setParsingCount(0);
     }
@@ -151,56 +157,114 @@ export const UploadStep: React.FC<UploadStepProps> = ({
       </div>
 
       {files.length > 0 && (
-        <div className="file-list">
-          {files.map((f) => (
-            <div className="file-row" key={f.id}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                <FileIcon kind={f.kind} />
-                <div style={{ minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontWeight: 600,
-                      fontSize: 14,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {f.name}
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                    {formatBytes(f.size)}
-                    {f.parseNote ? ` • ${f.parseNote}` : ''}
+        <div
+          style={{
+            marginTop: 12,
+            marginBottom: 6,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            padding: '9px 12px',
+            borderRadius: 8,
+            background: 'var(--surface-subtle)',
+            fontSize: 13,
+          }}
+        >
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 7,
+              cursor: 'pointer',
+              margin: 0,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={replaceMode}
+              onChange={(e) => setReplaceMode(e.target.checked)}
+            />
+            <span>
+              <strong>Upload as new project</strong> (replaces previous files)
+            </span>
+          </label>
+          <button
+            type="button"
+            className="btn btn-danger-outline btn-sm"
+            onClick={onClearAllFiles}
+          >
+            <Trash2 size={13} /> Clear all &amp; start new project
+          </button>
+        </div>
+      )}
+
+      {files.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <div
+            style={{
+              fontSize: 12.5,
+              fontWeight: 700,
+              textTransform: 'uppercase',
+              letterSpacing: '0.04em',
+              color: 'var(--ink-muted)',
+              marginBottom: 6,
+            }}
+          >
+            Current Project Files ({files.length})
+          </div>
+          <div className="file-list">
+            {files.map((f) => (
+              <div className="file-row" key={f.id}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                  <FileIcon kind={f.kind} />
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 600,
+                        fontSize: 14,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {f.name}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                      {formatBytes(f.size)}
+                      {f.parseNote ? ` • ${f.parseNote}` : ''}
+                    </div>
                   </div>
                 </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                <span
-                  className={`badge ${
-                    f.parseStatus === 'ok'
-                      ? 'badge-green'
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  <span
+                    className={`badge ${
+                      f.parseStatus === 'ok'
+                        ? 'badge-green'
+                        : f.parseStatus === 'partial'
+                        ? 'badge-amber'
+                        : 'badge-red'
+                    }`}
+                  >
+                    {f.parseStatus === 'ok'
+                      ? 'Ready'
                       : f.parseStatus === 'partial'
-                      ? 'badge-amber'
-                      : 'badge-red'
-                  }`}
-                >
-                  {f.parseStatus === 'ok'
-                    ? 'Ready'
-                    : f.parseStatus === 'partial'
-                    ? 'Visual / Partial'
-                    : 'Unreadable'}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  aria-label={`Remove ${f.name}`}
-                  onClick={() => onRemoveFile(f.id)}
-                >
-                  <Trash2 size={15} />
-                </button>
+                      ? 'Visual / Partial'
+                      : 'Unreadable'}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-label={`Remove ${f.name}`}
+                    onClick={() => onRemoveFile(f.id)}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       )}
 

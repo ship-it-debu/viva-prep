@@ -108,18 +108,50 @@ export function App() {
     setErrorMessage(null);
   };
 
-  const handleAddFiles = (newFiles: UploadedProjectFile[]) => {
+  const handleClearAllFiles = () => {
+    prefetchRef.current = null;
     setErrorMessage(null);
     setSession((prev) => ({
       ...prev,
+      files: [],
+      typedNotes: '',
+      analysis: null,
+      turns: [],
+      report: null,
+    }));
+  };
+
+  const handleAddFiles = (newFiles: UploadedProjectFile[], replace = false) => {
+    prefetchRef.current = null;
+    setErrorMessage(null);
+    if (replace || session.analysis !== null || session.turns.length > 0) {
+      setSession((prev) => ({
+        ...prev,
+        files: newFiles,
+        typedNotes: '',
+        analysis: null,
+        turns: [],
+        report: null,
+      }));
+      return;
+    }
+    setSession((prev) => ({
+      ...prev,
       files: [...prev.files, ...newFiles],
+      analysis: null,
+      turns: [],
+      report: null,
     }));
   };
 
   const handleRemoveFile = (id: string) => {
+    prefetchRef.current = null;
     setSession((prev) => ({
       ...prev,
       files: prev.files.filter((f) => f.id !== id),
+      analysis: null,
+      turns: [],
+      report: null,
     }));
   };
 
@@ -128,6 +160,7 @@ export function App() {
       setShowKeyModal(true);
       return;
     }
+    prefetchRef.current = null;
     setErrorMessage(null);
     setIsBusy(true);
     setBusyLabel('Scanning project...');
@@ -489,7 +522,9 @@ export function App() {
             isScanning={isBusy}
             errorMessage={errorMessage}
             hasApiKey={Boolean(apiKey.trim())}
+            hasPreviousProject={Boolean(session.analysis || session.turns.length > 0)}
             onAddFiles={handleAddFiles}
+            onClearAllFiles={handleClearAllFiles}
             onRemoveFile={handleRemoveFile}
             onTypedNotesChange={(text) =>
               setSession((prev) => ({ ...prev, typedNotes: text }))

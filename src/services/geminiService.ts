@@ -246,18 +246,15 @@ ${serializeSyllabusCatalog()}`;
   return parsed;
 }
 
-function formatTurnsHistory(turns: VivaTurn[]): string {
+function formatCompactTurnsHistory(turns: VivaTurn[]): string {
   if (turns.length === 0) return 'No questions asked yet.';
   return turns
     .map((t) => {
-      const scoreText = t.feedback
+      const outcome = t.feedback
         ? `${t.feedback.verdict} (${t.feedback.score}/5)`
         : t.answerOutcome;
-      return `Q${t.questionNumber} [${t.questionType} | ${t.syllabusTag}${t.isFollowUp ? ' | FOLLOW-UP' : ''}]:
-Question: ${t.question}
-Project Anchor: ${t.projectAnchor}
-Student Spoken Answer: ${t.userTranscript || `[${t.answerOutcome}]`}
-Evaluation: ${scoreText}${t.feedback ? ` | Missing: ${t.feedback.wrongOrMissing}` : ''}`;
+      const ans = t.userTranscript ? `"${t.userTranscript.slice(0, 140)}"` : `[${outcome}]`;
+      return `Q${t.questionNumber} [${t.questionType} | ${t.syllabusTag}]: ${t.question}\nStudent: ${ans}`;
     })
     .join('\n\n');
 }
@@ -347,8 +344,8 @@ ${syllabusList || 'Use core ISC Class 12 syllabus units for this subject only.'}
 
 SESSION PROGRESS: Generating Question ${nextNumber} of ${targetQuestionCount}.
 
-FULL VIVA HISTORY SO FAR:
-${formatTurnsHistory(turns)}
+RECENT VIVA QUESTIONS:
+${formatCompactTurnsHistory(turns)}
 
 Generate the single next spoken viva question now.`;
 
@@ -361,7 +358,8 @@ Generate the single next spoken viva question now.`;
     ],
     config: {
       systemInstruction,
-      temperature: 0.45,
+      temperature: 0.3,
+      maxOutputTokens: 250,
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -408,15 +406,14 @@ Generate the single next spoken viva question now.`;
 export async function gradeSpokenAnswer(
   apiKey: string,
   analysis: ProjectAnalysis,
-  files: UploadedProjectFile[],
-  typedNotes: string,
+  _files: UploadedProjectFile[],
+  _typedNotes: string,
   currentTurn: VivaTurn,
   userTranscript: string,
   turnsHistory: VivaTurn[]
 ): Promise<AnswerFeedback> {
   const ai = getClient(apiKey);
   const subjectProfile = ISC_SYLLABUS[analysis.subject];
-  const projectParts = buildCompactVivaParts(files, typedNotes);
 
   const systemInstruction = `You are a strict, fair CISCE ISC Class 12 External Viva Examiner grading a student's spoken answer.
 PERSONA: ${subjectProfile.examinerPersona}
@@ -428,16 +425,18 @@ GRADING PRINCIPLES:
 - Check if the student is bluffing, being vague ("it's faster", "better efficiency", "because of the law"), or contradicting their own uploaded project. If so, set needsFollowUp = true and specify followUpFocus!
 - Delivery note rules: Set deliveryNote to null UNLESS there is an actual speaking delivery problem in the transcript (e.g., heavy filler words like "um/uh/like/basically", rambling without reaching the point, hedging "I think maybe", way too short/one-liner under 12 words, or robotic memorised-textbook cadence). Do not invent delivery issues if the answer was spoken cleanly.`;
 
+  const priorFollowUpContext =
+    currentTurn.isFollowUp && turnsHistory.length > 0
+      ? `\nIMMEDIATELY PRECEDING QUESTION: "${turnsHistory[turnsHistory.length - 1].question}"\nPREVIOUS ANSWER: "${turnsHistory[turnsHistory.length - 1].userTranscript}"`
+      : '';
+
   const prompt = `PROJECT CONTEXT:
 Subject: ${analysis.subject} | Topic: ${analysis.topic}
-Objective: ${analysis.claimedObjective}
-Method/Apparatus: ${analysis.methodologyOrApparatus}
-Data/Results: ${analysis.dataOrResults}
-Formulas: ${analysis.formulasAndEquations}
-Code: ${analysis.codeSummary}
-
-PRIOR VIVA TURNS:
-${formatTurnsHistory(turnsHistory)}
+Objective: ${analysis.claimedObjective.slice(0, 350)}
+Method/Apparatus: ${analysis.methodologyOrApparatus.slice(0, 350)}
+Data/Results: ${analysis.dataOrResults.slice(0, 350)}
+Formulas: ${analysis.formulasAndEquations.slice(0, 250)}
+Code: ${analysis.codeSummary.slice(0, 250)}${priorFollowUpContext}
 
 CURRENT QUESTION BEING GRADED:
 Question #${currentTurn.questionNumber} (${currentTurn.questionType} | ${currentTurn.syllabusTag}):
@@ -461,12 +460,13 @@ Grade this answer strictly out of 5 and provide:
     contents: [
       {
         role: 'user',
-        parts: [...projectParts, { text: prompt }],
+        parts: [{ text: prompt }],
       },
     ],
     config: {
       systemInstruction,
-      temperature: 0.2,
+      temperature: 0.1,
+      maxOutputTokens: 400,
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -504,19 +504,17 @@ Grade this answer strictly out of 5 and provide:
 export async function revealDontKnowAnswer(
   apiKey: string,
   analysis: ProjectAnalysis,
-  files: UploadedProjectFile[],
-  typedNotes: string,
+  _files: UploadedProjectFile[],
+  _typedNotes: string,
   currentTurn: VivaTurn
 ): Promise<AnswerFeedback> {
   const ai = getClient(apiKey);
-  const projectParts = buildCompactVivaParts(files, typedNotes);
 
   const response = await generateWithFallback(ai, {
     contents: [
       {
         role: 'user',
         parts: [
-          ...projectParts,
           {
             text: `The ISC Class 12 ${analysis.subject} student clicked "I don't know — show me the answer" for this viva question about their project ("${analysis.topic}"):
 
@@ -533,6 +531,7 @@ Provide:
     ],
     config: {
       temperature: 0.2,
+      maxOutputTokens: 250,
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -590,8 +589,8 @@ Mapped Syllabus Chapters: ${analysis.syllabusChapters.map((c) => `${c.classLevel
 
 SCORE SO FAR: ${totalScore} / ${maxScore} (${percentage}%)
 
-COMPLETE VIVA TRANSCRIPT & FEEDBACK:
-${formatTurnsHistory(turns)}
+COMPLETE VIVA TRANSCRIPT:
+${formatCompactTurnsHistory(turns)}
 
 Produce a comprehensive, honest end-of-session report:
 1. readiness: "Ready" (>= 75% and solid conceptual clarity), "Needs work" (45–74% or major gaps on key topics), or "Not ready" (< 45% or unable to defend basic project claims).
