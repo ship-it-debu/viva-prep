@@ -11,9 +11,16 @@ import {
 } from '../types/viva';
 import { buildProjectTextBundle, collectProjectImages } from '../utils/fileParser';
 
-const MODEL_CANDIDATES = [
+const SCAN_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash',
+];
+
+const FAST_VIVA_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-3-flash-preview',
   'gemini-2.5-flash',
 ];
@@ -30,27 +37,49 @@ function isRetryableOrFallbackError(msg: string): boolean {
 
 async function generateWithFallback(
   ai: GoogleGenAI,
-  request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>
+  request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
+  candidates: string[] = FAST_VIVA_MODELS
 ) {
   let lastError: unknown;
   const maxPasses = 2;
 
   for (let pass = 0; pass < maxPasses; pass++) {
-    for (const model of MODEL_CANDIDATES) {
+    for (const model of candidates) {
+      const configWithNoThinking = {
+        ...(request.config || {}),
+        thinkingConfig: { thinkingBudget: 0 },
+      };
       try {
         return await ai.models.generateContent({
           ...request,
           model,
+          config: configWithNoThinking,
         });
       } catch (err) {
         lastError = err;
         const msg = err instanceof Error ? err.message : String(err);
-        if (!isRetryableOrFallbackError(msg)) {
+
+        // If this model rejects thinkingConfig, retry immediately without thinkingConfig
+        if (/thinkingConfig|thinking_budget|thinking/i.test(msg)) {
+          try {
+            return await ai.models.generateContent({
+              ...request,
+              model,
+            });
+          } catch (innerErr) {
+            lastError = innerErr;
+            const innerMsg =
+              innerErr instanceof Error ? innerErr.message : String(innerErr);
+            if (!isRetryableOrFallbackError(innerMsg)) {
+              throw innerErr;
+            }
+          }
+        } else if (!isRetryableOrFallbackError(msg)) {
           throw err;
         }
-        // Brief pause before falling back to next model on transient 503/429
+
         if (/503|UNAVAILABLE|high demand|429/i.test(msg)) {
-          await sleep(pass === 0 ? 700 : 1500);
+          await sleep(pass === 0 ? 150 : 450);
         }
       }
     }
@@ -106,6 +135,18 @@ function buildMultimodalProjectParts(
   return parts;
 }
 
+function buildCompactVivaParts(
+  files: UploadedProjectFile[],
+  typedNotes: string
+): Part[] {
+  const textBundle = buildProjectTextBundle(files, typedNotes).slice(0, 14000);
+  return [
+    {
+      text: `PROJECT TEXT EXCERPT (for grounding details):\n${textBundle || '[No text extracted]'}`,
+    },
+  ];
+}
+
 export async function analyzeProject(
   apiKey: string,
   files: UploadedProjectFile[],
@@ -127,22 +168,24 @@ CRITICAL HONESTY RULES:
 ISC CLASS 12 SYLLABUS CATALOG:
 ${serializeSyllabusCatalog()}`;
 
-  const response = await generateWithFallback(ai, {
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          ...projectParts,
-          {
-            text: 'Scan this ISC project and extract every field accurately. Return JSON matching the schema.',
-          },
-        ],
-      },
-    ],
-    config: {
-      systemInstruction,
-      temperature: 0.1,
-      responseMimeType: 'application/json',
+  const response = await generateWithFallback(
+    ai,
+    {
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            ...projectParts,
+            {
+              text: 'Scan this ISC project and extract every field accurately. Return JSON matching the schema.',
+            },
+          ],
+        },
+      ],
+      config: {
+        systemInstruction,
+        temperature: 0.1,
+        responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
         properties: {
@@ -197,7 +240,7 @@ ${serializeSyllabusCatalog()}`;
         ],
       },
     },
-  });
+  }, SCAN_MODELS);
 
   const parsed = JSON.parse(response.text || '{}') as ProjectAnalysis;
   return parsed;
@@ -256,7 +299,7 @@ export async function generateNextQuestion(
 }> {
   const ai = getClient(apiKey);
   const subjectProfile = ISC_SYLLABUS[analysis.subject];
-  const projectParts = buildMultimodalProjectParts(files, typedNotes);
+  const projectParts = buildCompactVivaParts(files, typedNotes);
 
   const hasCode =
     analysis.subject === 'Computer Science' ||
@@ -373,7 +416,7 @@ export async function gradeSpokenAnswer(
 ): Promise<AnswerFeedback> {
   const ai = getClient(apiKey);
   const subjectProfile = ISC_SYLLABUS[analysis.subject];
-  const projectParts = buildMultimodalProjectParts(files, typedNotes);
+  const projectParts = buildCompactVivaParts(files, typedNotes);
 
   const systemInstruction = `You are a strict, fair CISCE ISC Class 12 External Viva Examiner grading a student's spoken answer.
 PERSONA: ${subjectProfile.examinerPersona}
@@ -466,7 +509,7 @@ export async function revealDontKnowAnswer(
   currentTurn: VivaTurn
 ): Promise<AnswerFeedback> {
   const ai = getClient(apiKey);
-  const projectParts = buildMultimodalProjectParts(files, typedNotes);
+  const projectParts = buildCompactVivaParts(files, typedNotes);
 
   const response = await generateWithFallback(ai, {
     contents: [

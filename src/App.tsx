@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { KeyRound, RotateCcw, X } from 'lucide-react';
 import { ReportStep } from './components/ReportStep';
 import { ScanSummaryStep } from './components/ScanSummaryStep';
@@ -63,6 +63,37 @@ export function App() {
   const [isBusy, setIsBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const prefetchRef = useRef<{
+    afterTurnCount: number;
+    promise: ReturnType<typeof generateNextQuestion>;
+  } | null>(null);
+
+  const startNextQuestionPrefetch = (
+    analysis: ProjectAnalysis,
+    files: UploadedProjectFile[],
+    typedNotes: string,
+    updatedTurns: VivaTurn[],
+    targetCount: number
+  ) => {
+    if (updatedTurns.length >= targetCount) {
+      prefetchRef.current = null;
+      return;
+    }
+    const lastTurn = updatedTurns[updatedTurns.length - 1];
+    const shouldForceFollowUp = Boolean(lastTurn?.feedback?.needsFollowUp);
+    prefetchRef.current = {
+      afterTurnCount: updatedTurns.length,
+      promise: generateNextQuestion(
+        apiKey,
+        analysis,
+        files,
+        typedNotes,
+        updatedTurns,
+        targetCount,
+        shouldForceFollowUp
+      ),
+    };
+  };
 
   // Persist every session change to localStorage
   useEffect(() => {
@@ -196,10 +227,18 @@ export function App() {
         durationSeconds: durationSec,
       };
 
+      const updatedTurns = [...session.turns.slice(0, -1), updatedTurn];
       setSession((prev) => ({
         ...prev,
-        turns: [...prev.turns.slice(0, -1), updatedTurn],
+        turns: updatedTurns,
       }));
+      startNextQuestionPrefetch(
+        session.analysis,
+        session.files,
+        session.typedNotes,
+        updatedTurns,
+        session.targetQuestionCount
+      );
     } catch (err) {
       setErrorMessage(formatGeminiError(err, 'Failed to grade your answer.'));
     } finally {
@@ -229,10 +268,18 @@ export function App() {
         answerOutcome: 'dont_know',
         feedback,
       };
+      const updatedTurns = [...session.turns.slice(0, -1), updatedTurn];
       setSession((prev) => ({
         ...prev,
-        turns: [...prev.turns.slice(0, -1), updatedTurn],
+        turns: updatedTurns,
       }));
+      startNextQuestionPrefetch(
+        session.analysis,
+        session.files,
+        session.typedNotes,
+        updatedTurns,
+        session.targetQuestionCount
+      );
     } catch (err) {
       setErrorMessage(formatGeminiError(err, 'Could not fetch model answer.'));
     } finally {
@@ -250,10 +297,20 @@ export function App() {
       answerOutcome: 'skipped',
       feedback: null,
     };
+    const updatedTurns = [...session.turns.slice(0, -1), updatedTurn];
     setSession((prev) => ({
       ...prev,
-      turns: [...prev.turns.slice(0, -1), updatedTurn],
+      turns: updatedTurns,
     }));
+    if (session.analysis) {
+      startNextQuestionPrefetch(
+        session.analysis,
+        session.files,
+        session.typedNotes,
+        updatedTurns,
+        session.targetQuestionCount
+      );
+    }
   };
 
   const handleNextQuestion = async () => {
@@ -269,15 +326,27 @@ export function App() {
         : 'Preparing next question...'
     );
     try {
-      const nextQ = await generateNextQuestion(
-        apiKey,
-        session.analysis,
-        session.files,
-        session.typedNotes,
-        session.turns,
-        session.targetQuestionCount,
-        shouldForceFollowUp
-      );
+      let nextQ;
+      const prefetched = prefetchRef.current;
+      if (prefetched && prefetched.afterTurnCount === session.turns.length) {
+        prefetchRef.current = null;
+        try {
+          nextQ = await prefetched.promise;
+        } catch {
+          // If silent prefetch failed, fall through to fresh request
+        }
+      }
+      if (!nextQ) {
+        nextQ = await generateNextQuestion(
+          apiKey,
+          session.analysis,
+          session.files,
+          session.typedNotes,
+          session.turns,
+          session.targetQuestionCount,
+          shouldForceFollowUp
+        );
+      }
       const nextTurn: VivaTurn = {
         id: `q-${Date.now()}`,
         questionNumber: session.turns.length + 1,
